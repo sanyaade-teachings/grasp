@@ -2,7 +2,7 @@
 
 ##### GRASP.PY ####################################################################################
 
-__version__   = '3.5.5'
+__version__   = '3.5.6'
 __license__   = 'BSD'
 __email__     = 'info@textgain.com'
 __author__    = 'Textgain'
@@ -831,7 +831,7 @@ class CSV(table):
         """ Returns the given .csv file as an iterator of rows, 
             where each row is a list of values.
         """
-        f = open(f, 'rb') if isinstance(f, basestring) or hasattr(f, '__fspath__') else f
+        f = open(f, 'rb') if isinstance(f, basestring) or hasattr(f, '__fspath__') else map(b, f)
         f = (s.replace(b'\r\n', b'\n') for s in f)
         f = (s.replace(b'\r'  , b'\n') for s in f)
         f = (s.replace(b'\0'  , b''  ) for s in f) # null byte
@@ -1341,6 +1341,14 @@ def pw_ok(s1, s2):
     return eq
 
 # print(pw_ok('1234', pw('1234')))
+
+def checksum(path, n=64):
+    """ Returns the checksum of a given file.
+    """
+    with open(path, 'rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()[:n]
+
+# print(checksum('download.zip'))
 
 ##### ML ##########################################################################################
 
@@ -4215,7 +4223,7 @@ class Vectors(object):
     def _v(self, s):
         return self._t(unit(vec(destop(s.lower(), self._[2]), self._[1])))
 
-    def reduce(self, n=200): # ~20% smaller, 20x faster w/ 1K articles
+    def reduce(self, n=256): # ~20% smaller, 20x faster w/ 1K articles
         """ Reduces the vector space to n dimensions.
         """
         self._[3][:] = n, jlt(features(self._[4]), n) # projection matrix
@@ -4252,7 +4260,7 @@ SemanticSearch = VectorSpace = Vectors
 #     'dogs bark when angry',
 # ])
 # 
-# v.reduce(50)
+# v.reduce(32)
 # v.save(
 #     'vec.json')
 # v = Vectors(
@@ -4638,6 +4646,7 @@ class BadRequest      (Exception): pass # 400
 class Forbidden       (Exception): pass # 403
 class NotFound        (Exception): pass # 404
 class NotAllowed      (Exception): pass # 405
+class ContentTooLarge (Exception): pass # 413
 class TooManyRequests (Exception): pass # 429
 class Timeout         (Exception): pass
 
@@ -4685,6 +4694,8 @@ def request(url, data={}, headers={}, timeout=10):
             raise TooManyRequests
         if status == 429:
             raise TooManyRequests
+        if status == 413:
+            raise ContentTooLarge
         if status == 502:
             raise BadGateway
         raise e
@@ -5868,23 +5879,24 @@ def markdown(s):
     """ Returns the HTML-formatted string.
     """
     s = s.strip()
-    s = re.sub(r'(^|\n)#{1} (.*?)(?=\n|$)' , '\\1<h1>\\2</h1>'          , s) # # h1
-    s = re.sub(r'(^|\n)#{2} (.*?)(?=\n|$)' , '\\1<h2>\\2</h2>'          , s) # ## h2
-    s = re.sub(r'(^|\n)#{3} (.*?)(?=\n|$)' , '\\1<h3>\\2</h3>'          , s) # ### h3
-    s = re.sub(r'(^|\n)#{4} (.*?)(?=\n|$)' , '\\1<h4>\\2</h4>'          , s) # #### h4
-    s = re.sub(r'\[(.*?)\]\((.*?)\)'       , '<a href="\\2">\\1</a>'    , s) # [a](href)
-    s = re.sub(r'\*{2}(?=\S)(.*?\S)\*{2}'  , '<b>\\1</b>'               , s) # **b**
-    s = re.sub(r'\*{1}(?=\S)(.*?\S)\*{1}'  , '<i>\\1</i>'               , s) # *i*
-    s = re.sub(r'\`{1}(?=\S)(.*?\S)\`{1}'  , '<code>\\1</code>'         , s) # `code`
-    s = re.sub(r'(^|\n)[-*] (.*?)(?=\n|$)' , '\\1<ul><li>\\2</li></ul>' , s) # - li
-    s = re.sub(r'(^|\n)\d\. (.*?)(?=\n|$)' , '\\1<ol><li>\\2</li></ol>' , s) # 1. ol
-    s = re.sub(r'(?m)</ul>\n<ul>'          , '\n'                       , s)
-    s = re.sub(r'(?m)</ol>\n<ol>'          , '\n'                       , s)
-    s = re.sub(r'(?s)(.*\S.*)'             , '<p>\\1</p>'               , s)
-    s = re.sub(r'\s*\n\s*\n\s*'            , '</p>\n\n<p>'              , s)
-    s = re.sub(r'<p><h([1234])>'           , '<h\\1>'                   , s)
-    s = re.sub(r'</h([1234])></p>'         , '</h\\1>'                  , s)
-    s = re.sub(r'<a href="">(.*?)</a>'     , '<a href="\\1">\\1</a>'    , s)
+    s = re.sub(r'\`{1}(?=\S)(.*?\S)\`{1}'   , '<code>\\1</code>'         , s) # `code`
+    s = re.sub(r'(^|\n)#{1} (.*?)(?=\n|$)'  , '\\1<h1>\\2</h1>'          , s) # # h1
+    s = re.sub(r'(^|\n)#{2} (.*?)(?=\n|$)'  , '\\1<h2>\\2</h2>'          , s) # ## h2
+    s = re.sub(r'(^|\n)#{3} (.*?)(?=\n|$)'  , '\\1<h3>\\2</h3>'          , s) # ### h3
+    s = re.sub(r'(^|\n)#{4} (.*?)(?=\n|$)'  , '\\1<h4>\\2</h4>'          , s) # #### h4
+    s = re.sub(r'\[(.*?)\]\((.*?)\)'        , '<a href="\\2">\\1</a>'    , s) # [a](href)
+    s = re.sub(r'(^|\n)[-*]{3}(?=\n|$)'     , '<hr />'                   , s) # ***
+    s = re.sub(r'\*{2}(?=\S)(.*?\S)\*{2}'   , '<b>\\1</b>'               , s) # **b**
+    s = re.sub(r'\*{1}(?=\S)(.*?\S)\*{1}'   , '<i>\\1</i>'               , s) # *i*
+    s = re.sub(r'(^|\n)[-+*] (.*?)(?=\n|$)' , '\\1<ul><li>\\2</li></ul>' , s) # - li
+    s = re.sub(r'(^|\n)\d+\. (.*?)(?=\n|$)' , '\\1<ol><li>\\2</li></ol>' , s) # 1. ol
+    s = re.sub(r'(?m)</ul>\n<ul>'           , '\n'                       , s)
+    s = re.sub(r'(?m)</ol>\n<ol>'           , '\n'                       , s)
+    s = re.sub(r'(?s)(.*\S.*)'              , '<p>\\1</p>'               , s)
+    s = re.sub(r'\s*\n\s*\n\s*'             , '</p>\n\n<p>'              , s)
+    s = re.sub(r'<p><(h[1234]|ul|ol)>'      , '<\\1>'                    , s)
+    s = re.sub(  r'</(h[1234]|ul|ol)></p>'  , '</\\1>'                   , s)
+    s = re.sub(r'<a href="">(.*?)</a>'      , '<a href="\\1">\\1</a>'    , s)
     return s
 
 md = markdown
@@ -6207,7 +6219,7 @@ class Router(dict):
             f = os.path.join(self.static, *path)
             b = os.path.realpath(b)
             f = os.path.realpath(f)
-            if f.startswith(b) and os.path.isfile(f):
+            if os.path.commonpath((b, f)) == b and os.path.isfile(f):
                 return open(f, 'rb')
 
         # dynamic:
@@ -6253,10 +6265,17 @@ class ThreadPoolMixIn(SocketServer.ThreadingMixIn):
       # traceback.print_exc()
         pass
 
-WSGIServer, WSGIRequestHandler = (
+WSGIServer, WSGIRequestHandler, ServerHandler = (
     wsgiref.simple_server.WSGIServer,
-    wsgiref.simple_server.WSGIRequestHandler
+    wsgiref.simple_server.WSGIRequestHandler,
+    wsgiref.simple_server.ServerHandler
 )
+
+# Format any unhandled exceptions raised from App.__call__():
+ServerHandler.error_headers = [('Content-Type', 'text/html')]
+ServerHandler.error_body = b(generic(500))
+
+ServerHandler.server_software = None
 
 class App(ThreadPoolMixIn, WSGIServer):
 
@@ -6275,6 +6294,7 @@ class App(ThreadPoolMixIn, WSGIServer):
         self.state    = HTTPState(self, expires=session)
         self.generic  = generic
         self.debug    = debug
+        self.limit    = None
         self.up       = False # running?
 
     def run(self, host=None, port=None, certification=None, debug=True):
@@ -6345,7 +6365,7 @@ class App(ThreadPoolMixIn, WSGIServer):
 
     def __call__(self, env, start_response):
 
-        self.up = True
+        self.up, e = True, []
 
         # Parse HTTP headers.
         # 'HTTP_USER_AGENT' => 'User-Agent'
@@ -6365,6 +6385,8 @@ class App(ThreadPoolMixIn, WSGIServer):
             q1 = env.get('QUERY_STRING'  ) # GET 
             q2 = env.get('wsgi.input'    ) # POST
 
+            if self.limit is not None and self.limit < int(h2 or 0):
+                e += [413]; return
             if h1.startswith('multipart') is False:
                 q2 = q2.read(int(h2 or 0))
             if h1.startswith('multipart') is True:
@@ -6392,7 +6414,7 @@ class App(ThreadPoolMixIn, WSGIServer):
         r.__dict__.clear()
         r.__dict__.update({
             'app'     : self,
-            'env'     : env,
+          # 'env'     : env,
             'ip'      : env['REMOTE_ADDR'],
             'method'  : env['REQUEST_METHOD'],
             'path'    : env['PATH_INFO'].encode('iso-8859-1').decode(),
@@ -6410,7 +6432,12 @@ class App(ThreadPoolMixIn, WSGIServer):
         })
 
         try:
-            v = self.router(self.request.path, self.request.query)
+            if not e:
+                v = self.router(self.request.path, self.request.query)
+            elif 413 in e:
+                raise HTTPError(413)
+            else:
+                raise HTTPError(500)
         except Exception as e:
             if isinstance(e, HTTPError):
                 r.code = e.code
@@ -6422,10 +6449,13 @@ class App(ThreadPoolMixIn, WSGIServer):
                 r.code = 405
             elif isinstance(e, Forbidden):
                 r.code = 403
+            elif isinstance(e, ContentTooLarge):
+                r.code = 413
             elif isinstance(e, TooManyRequests):
                 r.code = 429
             else:
                 r.code = 500
+
             v = self.generic(r.code, traceback.format_exc() if self.debug else '')
 
         if isinstance(v, (dict, list)):
@@ -6570,14 +6600,19 @@ App.session = \
 
 class FormData(dict): # RFC 7578
 
-    def __init__(self, s=''):
+    def __init__(self, s='', max=100):
         """ Returns the multipart string as a dict.
-        """
+        """ 
         if s:
             s = u(s) 
             s = s + '\r'
+            i = 0
             for m in re.split(r'\r\n--' + re.search(r'boundary="?(.*?)"?\r', s).group(1), s)[1:-1]:
                 m = m.split('\r\n\r\n', 1)
+                if i >= max:
+                    break
+                if i <= max:
+                    i = i + 1
                 try:
                     k = m[0]
                     v = m[1]
@@ -6586,6 +6621,10 @@ class FormData(dict): # RFC 7578
                     v = m[1], b(v) # (filename, bytes)
                 except:
                     v = u(v)
+                else:
+                    v = os.path.basename(
+                        v[0].replace('\\', '/')), \
+                        v[1]
                 finally:
                     self[k] = v
 
